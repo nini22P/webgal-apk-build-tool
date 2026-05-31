@@ -1,119 +1,21 @@
 import fs from 'fs/promises'
 import path from 'path'
-import { getKeyProperties, signApk } from './signer'
-import { copyDir, getLibPath, replaceTextInFolder } from './files'
-import { getJavaPaths } from './java'
-import { executeCommand } from './exec'
-import { BuildInfo, BuildResult, ProgressCallback } from './types'
-import { getProjectInfo, isValidPackageName } from './project'
+import { signApk } from '../signer'
+import { copyDir, replaceTextInFolder } from '../files'
+import { getJavaPaths } from '../java'
+import { executeCommand } from '../exec'
+import { BuildInfo, BuildResult } from '.'
 
-const noOpProgress: ProgressCallback = () => { }
-
-export const buildApk = async (
-  projectPath: string,
-  onProgress: ProgressCallback = noOpProgress
-): Promise<BuildResult> => {
-  onProgress({ message: 'initializing', stage: 'INITIALIZING', percentage: 0 })
-
-  const libPath = getLibPath()
-
-  const projectInfo = await getProjectInfo(projectPath)
-
-  onProgress({ message: 'checking_project_info', stage: 'RUNNING', percentage: 5 })
-
-  if (!projectInfo) {
-    onProgress({ message: 'project_info_not_found', stage: 'ERROR', percentage: 100 })
-    return {
-      success: false,
-      message: ''
-    }
-  }
-
-  if (projectInfo.appName === null || projectInfo.appName.length === 0) {
-    onProgress({ message: 'app_name_not_found', stage: 'ERROR', percentage: 100 })
-    return {
-      success: false,
-      message: 'App name not found'
-    }
-  }
-
-  if (!isValidPackageName(projectInfo.packageName)) {
-    onProgress({ message: 'package_name_invalid', stage: 'ERROR', percentage: 100 })
-    return {
-      success: false,
-      message: 'Package name is invalid'
-    }
-  }
-
-  if (projectInfo.packageName === null || projectInfo.packageName.length === 0) {
-    onProgress({ message: 'package_name_not_found', stage: 'ERROR', percentage: 100 })
-    return {
-      success: false,
-      message: 'Package name not found'
-    }
-  }
-
-  if (projectInfo.versionName === null || projectInfo.versionName.length === 0) {
-    onProgress({ message: 'version_name_not_found', stage: 'ERROR', percentage: 100 })
-    return {
-      success: false,
-      message: 'Version name not found'
-    }
-  }
-
-  if (projectInfo.versionCode === null || projectInfo.versionCode === 0) {
-    onProgress({ message: 'version_code_error', stage: 'ERROR', percentage: 100 })
-    return {
-      success: false,
-      message: 'Version code error'
-    }
-  }
-
-  let keystore = await getKeyProperties(projectPath)
-
-  if (
-    !keystore ||
-    keystore.storeFile.length === 0 ||
-    keystore.storePassword.length === 0 ||
-    keystore.keyAlias.length === 0 ||
-    keystore.keyPassword.length === 0
-  ) {
-    onProgress({ message: 'keystore_info_missing_skip_signing', stage: 'WARNING', percentage: 10 })
-    console.error('\nKeystore info missing, skip signing')
-    keystore = null
-  }
-
-  const buildInfo: BuildInfo = {
-    projectInfo,
-    projectPath,
-    outputPath: path.join(
-      projectPath,
-      '..',
-      '..',
-      '..',
-      'Exported_Games',
-      projectPath.split(path.sep).pop()!,
-      'apk'
-    ),
-    libPath,
-    keystore,
-    onProgress
-  }
-
-  onProgress({ message: 'preparing', stage: 'RUNNING', percentage: 10 })
-
-  return await build(buildInfo)
-}
-
-const build = async ({
+export const buildTemplate = async ({
   projectInfo,
   projectPath,
   outputPath,
-  libPath,
+  dataDir,
   keystore,
-  onProgress
+  templateEnginePath,
+  onProgress,
 }: BuildInfo): Promise<BuildResult> => {
-  const apkEditorPath = path.join(libPath, 'APKEditor.jar')
+  const apkEditorPath = path.join(dataDir, 'APKEditor.jar')
 
   try {
     await fs.access(apkEditorPath)
@@ -127,7 +29,7 @@ const build = async ({
     }
   }
 
-  const uberApkSignerPath = path.join(libPath, 'uber-apk-signer.jar')
+  const uberApkSignerPath = path.join(dataDir, 'uber-apk-signer.jar')
 
   try {
     await fs.access(uberApkSignerPath)
@@ -141,24 +43,12 @@ const build = async ({
     }
   }
 
-  const webgalTemplateApkPaths = [
-    path.join(projectPath, '..', '..', '..', 'assets', 'templates', 'webgal-template.apk'),
-    path.join(libPath, 'webgal-template.apk')
-  ]
+  const webgalTemplateApkPath = path.join(dataDir, 'webgal-template.apk')
 
-  let webgalTemplateApkPath: string | null = null
-  for (const path of webgalTemplateApkPaths) {
-    try {
-      await fs.access(path)
-      webgalTemplateApkPath = path
-      console.log(`WebGAL template found at: ${webgalTemplateApkPath}`)
-      break
-    } catch (_error) {
-      /* empty */
-    }
-  }
-
-  if (!webgalTemplateApkPath) {
+  try {
+    await fs.access(webgalTemplateApkPath)
+    console.log(`WebGAL template found at: ${webgalTemplateApkPath}`)
+  } catch (_error) {
     console.error(`WebGAL template not found at: ${webgalTemplateApkPath}`)
     onProgress({ message: 'webgal_template_not_found', stage: 'ERROR', percentage: 100 })
     return {
@@ -167,7 +57,7 @@ const build = async ({
     }
   }
 
-  const { javaPath, keytoolPath } = await getJavaPaths(libPath)
+  const { javaPath, keytoolPath } = await getJavaPaths(dataDir)
 
   if (!javaPath || !keytoolPath) {
     console.error('JDK not found')
@@ -295,19 +185,24 @@ const build = async ({
     console.log('Files moved successfully')
 
     // 复制引擎
-    const engineSrcPath = path.join(
-      projectPath,
-      '..',
-      '..',
-      '..',
-      'assets',
-      'templates',
-      'WebGAL_Template'
-    )
+    if (!templateEnginePath) {
+      console.error('Template engine path is required (--template-engine)')
+      onProgress({ message: 'template_engine_not_found', stage: 'ERROR', percentage: 100 })
+      return { success: false, message: 'Template engine path is required' }
+    }
+    const engineSrcPath = templateEnginePath
     const engineDestPath = path.join(buildPath, 'root', 'assets', 'webgal')
 
     console.log(`Copying engine from ${engineSrcPath} to ${engineDestPath}`)
     onProgress({ message: 'copying_engine', stage: 'RUNNING', percentage: 35 })
+
+    try {
+      await fs.access(engineSrcPath)
+    } catch {
+      console.error(`Template engine not found at: ${engineSrcPath}`)
+      onProgress({ message: 'template_engine_not_found', stage: 'ERROR', percentage: 100 })
+      return { success: false, message: 'Template engine not found' }
+    }
 
     await copyDir(engineSrcPath, engineDestPath)
     console.log('Engine copied successfully')
@@ -417,5 +312,3 @@ const build = async ({
     path: outputPath
   }
 }
-
-export default build

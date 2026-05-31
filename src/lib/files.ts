@@ -1,9 +1,15 @@
+import { statSync } from 'fs'
 import fs from 'fs/promises'
 import path from 'path'
+import os from 'os'
 
-export const getExecPath = (): string => path.dirname(process.execPath)
-
-export const getLibPath = (): string => path.join(getExecPath(), 'lib')
+export const getDataDir = (): string => {
+  const execData = path.join(path.dirname(process.execPath), 'data')
+  try {
+    if (statSync(execData).isDirectory()) return execData
+  } catch { /* empty */ }
+  return path.join(os.homedir(), '.webgal-apk')
+}
 
 export const replaceTextInFolder = async (
   folderPath: string,

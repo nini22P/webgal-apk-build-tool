@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'child_process'
+import { spawn, spawnSync, execSync } from 'child_process'
 
 export const executeCommand = async (
   command: string,
@@ -37,14 +37,18 @@ export const executeCommand = async (
   })
 }
 
-export const findExecutable = async (command: string): Promise<string | null> => {
+export const findExecutable = async (command: string): Promise<string | undefined> => {
   try {
-    const process = spawnSync(command)
-    if (process.error) {
-      return null
+    const p = spawnSync(command)
+    if (p.error) return
+    try {
+      const where = process.platform === 'win32' ? 'where' : 'which'
+      const resolved = execSync(`${where} ${command}`, { encoding: 'utf8' }).split('\n')[0].trim()
+      return resolved || command
+    } catch {
+      return command
     }
-    return command
-  } catch (_error) {
-    return null
+  } catch {
+    return
   }
 }

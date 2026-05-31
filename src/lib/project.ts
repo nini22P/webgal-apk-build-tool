@@ -1,13 +1,21 @@
 import fs from 'fs/promises'
 import path from 'path'
-import { ProjectInfo } from './types'
+
+export interface ProjectInfo {
+  appName: string
+  packageName: string
+  versionName: string
+  versionCode: number
+  path?: string
+}
+
 
 export const isValidPackageName = (packageName: string): boolean => {
   const regex = /^(?=[a-z0-9])(?=.*\.)[a-z0-9_.]*[a-z0-9]$/
   return regex.test(packageName)
 }
 
-export const getProjectInfo = async (projectPath: string): Promise<ProjectInfo | null> => {
+export const getProjectInfo = async (projectPath: string): Promise<ProjectInfo | undefined> => {
   try {
     const projectInfo: ProjectInfo = {
       appName: '',
@@ -44,7 +52,7 @@ export const getProjectInfo = async (projectPath: string): Promise<ProjectInfo |
     return projectInfo
   } catch (error) {
     console.error(`Error getting project info: ${error}`)
-    return null
+    return
   }
 }
 
@@ -95,10 +103,10 @@ export const getAllProjectInfo = async (gamesPath: string): Promise<ProjectInfo[
         return projectInfo
       })
   )
-  return projectInfos.filter((info) => info !== null)
+  return projectInfos.filter((info) => info !== undefined)
 }
 
-export const getGradleProjectInfo = async (projectPath: string): Promise<ProjectInfo | null> => {
+export const getGradleProjectInfo = async (projectPath: string): Promise<ProjectInfo | undefined> => {
   try {
     const projectInfo: ProjectInfo = {
       appName: '',
@@ -151,12 +159,12 @@ export const getGradleProjectInfo = async (projectPath: string): Promise<Project
     }
 
     if (projectInfo.appName.length === 0 || projectInfo.packageName.length === 0) {
-      return null
+      return
     }
 
     return projectInfo
   } catch (error) {
     console.error(`Error extracting project info: ${error}`)
-    return null
+    return
   }
 }

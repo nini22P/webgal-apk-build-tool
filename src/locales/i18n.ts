@@ -57,6 +57,7 @@ export interface Translations {
   apkeditor_not_found: string
   uber_apk_signer_not_found: string
   webgal_template_not_found: string
+  template_engine_not_found: string
   jdk_not_found: string
   cleaning_build_dir: string
   decompiling_template_apk: string

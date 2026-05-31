@@ -48,6 +48,7 @@ const en: Translations = {
   apkeditor_not_found: 'APKEditor not found',
   uber_apk_signer_not_found: 'Uber APK Signer not found',
   webgal_template_not_found: 'WebGAL template not found',
+  template_engine_not_found: 'Template engine not found, use --template-engine to specify',
   jdk_not_found: 'JDK not found',
   cleaning_build_dir: 'Cleaning build directory',
   decompiling_template_apk: 'Decompiling template APK',

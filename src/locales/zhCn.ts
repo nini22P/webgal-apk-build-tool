@@ -48,6 +48,7 @@ const zhCn: Translations = {
   apkeditor_not_found: '未找到 APKEditor',
   uber_apk_signer_not_found: '未找到 Uber APK Signer',
   webgal_template_not_found: '未找到 WebGAL 模板',
+  template_engine_not_found: '未找到 WebGAL 引擎，请使用 --template-engine 指定',
   jdk_not_found: '未找到 JDK',
   cleaning_build_dir: '正在清理构建目录',
   decompiling_template_apk: '正在反编译模板 APK',

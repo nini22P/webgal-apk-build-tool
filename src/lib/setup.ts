@@ -3,10 +3,12 @@ import * as fs from 'fs/promises'
 import fetch from 'node-fetch'
 import extract from 'extract-zip'
 import * as tar from 'tar'
+import { checkDep } from './doctor'
 
-type Platform = 'windows' | 'mac' | 'linux'
+export type Platform = 'windows' | 'mac' | 'linux'
 
 interface DownloadableFile {
+  name: string
   url: string
   fileName: string
 }
@@ -33,9 +35,7 @@ const downloadFile = async (url: string, destPath: string): Promise<void> => {
 
 const ensureDir = async (dirPath: string): Promise<void> => {
   try {
-    await fs.rm(dirPath, { recursive: true, force: true })
     await fs.mkdir(dirPath, { recursive: true })
-    console.log(`Ensured directory exists: ${dirPath}`)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
       console.error(`Error ensuring directory ${dirPath}:`, error)
@@ -83,93 +83,66 @@ const extractTarGz = async (tarGzPath: string, destDir: string): Promise<void> =
   }
 }
 
-const main = async (): Promise<void> => {
-  let platform: Platform
+const templateFiles: DownloadableFile[] = [
+  {
+    name: 'APKEditor.jar',
+    url: 'https://github.com/REAndroid/APKEditor/releases/download/V1.4.3/APKEditor-1.4.3.jar',
+    fileName: 'APKEditor.jar'
+  },
+  {
+    name: 'uber-apk-signer.jar',
+    url: 'https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar',
+    fileName: 'uber-apk-signer.jar'
+  },
+  {
+    name: 'webgal-template.apk',
+    url: 'https://github.com/OpenWebGAL/WebGAL-Android/releases/latest/download/webgal-template.apk',
+    fileName: 'webgal-template.apk'
+  }
+]
 
+const jdkNames = ['JDK (java)', 'JDK (keytool)']
+
+export const setupSource = async (dataDir: string, platform: Platform): Promise<void> => {
+  await ensureDir(dataDir)
+  const deps = await checkDep(dataDir)
+  const needJDK = deps.some((d) => jdkNames.includes(d.name) && !d.ok)
+  if (needJDK) {
+    await downloadJDK(dataDir, platform)
+  }
+}
+
+export const setupTemplate = async (dataDir: string, platform: Platform): Promise<void> => {
+  await ensureDir(dataDir)
+  const deps = await checkDep(dataDir)
+
+  for (const f of templateFiles) {
+    const dep = deps.find((d) => d.name === f.name)
+    if (!dep || !dep.ok) {
+      await downloadFile(f.url, path.join(dataDir, f.fileName))
+    }
+  }
+
+  const needJDK = deps.some((d) => jdkNames.includes(d.name) && !d.ok)
+  if (needJDK) {
+    await downloadJDK(dataDir, platform)
+  }
+}
+
+export const downloadLib = async (dataDir: string, platform: Platform): Promise<void> => {
+  await setupTemplate(dataDir, platform)
+}
+
+export function detectPlatform(): Platform {
   switch (process.platform) {
     case 'win32':
-      platform = 'windows'
-      console.log('Detected Platform:', platform)
-      break
+      return 'windows'
     case 'darwin':
-      platform = 'mac'
-      console.log('Detected Platform:', platform)
-      break
+      return 'mac'
     case 'linux':
-      platform = 'linux'
-      console.log('Detected Platform:', platform)
-      break
+      return 'linux'
     default:
       console.error('Unsupported operating system:', process.platform)
       process.exit(1)
   }
-
-  const args = process.argv.slice(2)
-
-  let libDir: string | null = null
-
-  if (args.includes('--win')) {
-    platform = 'windows'
-  }
-  if (args.includes('--mac')) {
-    platform = 'mac'
-  }
-  if (args.includes('--linux')) {
-    platform = 'linux'
-  }
-
-  switch (platform) {
-    case 'windows':
-      libDir = path.join(__dirname, 'dist', 'win-unpacked', 'lib')
-      break
-    case 'mac':
-      libDir = path.join(__dirname, 'dist', 'mac-unpacked', 'Contents', 'lib')
-      break
-    case 'linux':
-      libDir = path.join(__dirname, 'dist', 'linux-unpacked', 'lib')
-      break
-  }
-
-  if (args.includes('--dev')) {
-    console.log('Downloading for development')
-    libDir = path.join(__dirname, 'node_modules', 'electron', 'dist', 'lib')
-  }
-
-  if (args.includes('--cli')) {
-    libDir = path.join(__dirname, 'dist', 'cli', 'lib')
-  }
-
-  if (!libDir) {
-    console.error('No lib dir specified')
-    process.exit(1)
-  }
-
-  console.log('Downloading to:', libDir)
-
-  await ensureDir(libDir)
-
-  const files: DownloadableFile[] = [
-    {
-      url: 'https://github.com/REAndroid/APKEditor/releases/download/V1.4.3/APKEditor-1.4.3.jar',
-      fileName: 'APKEditor.jar'
-    },
-    {
-      url: 'https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar',
-      fileName: 'uber-apk-signer.jar'
-    },
-    {
-      url: 'https://github.com/OpenWebGAL/WebGAL-Android/releases/latest/download/webgal-template.apk',
-      fileName: 'webgal-template.apk'
-    }
-  ]
-
-  for (const file of files) {
-    await downloadFile(file.url, path.join(libDir, file.fileName))
-  }
-
-  await downloadJDK(libDir, platform)
-
-  console.log('All files processed in sequence.')
 }
-
-main()

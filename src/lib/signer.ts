@@ -1,10 +1,33 @@
+import { spawnSync } from 'child_process'
 import fs from 'fs/promises'
 import { executeCommand } from './exec'
 import { getJavaPaths } from './java'
 import path from 'path'
-import { Dname, Keystore } from './types'
 
-export const getKeyProperties = async (projectPath: string): Promise<Keystore | null> => {
+export interface Keystore {
+  storeFile: string
+  storePassword: string
+  keyAlias: string
+  keyPassword: string
+  validity?: number
+  dname?: Dname
+}
+
+export interface Dname {
+  firstAndLastName?: string
+  organizationalUnit?: string
+  organization?: string
+  cityOrLocality?: string
+  stateOrProvince?: string
+  countryCode?: string
+}
+
+export interface KeystoreVerificationResult {
+  valid: boolean
+  errors: string[]
+}
+
+export const getKeyProperties = async (keyPropertiesPath: string): Promise<Keystore | undefined> => {
   const keystore: Keystore = {
     storeFile: '',
     storePassword: '',
@@ -12,13 +35,11 @@ export const getKeyProperties = async (projectPath: string): Promise<Keystore | 
     keyPassword: ''
   }
 
-  const keyPropertiesPath = path.join(projectPath, 'key.properties')
-
   try {
     await fs.access(keyPropertiesPath)
   } catch (_error) {
     console.error(`Key properties not found at: ${keyPropertiesPath}`)
-    return keystore
+    return
   }
 
   const keyPropertiesContent = await fs.readFile(keyPropertiesPath, 'utf8')
@@ -47,10 +68,8 @@ export const getKeyProperties = async (projectPath: string): Promise<Keystore | 
   return keystore
 }
 
-export const saveKeyProperties = async (projectPath: string, keystore: Keystore): Promise<void> => {
+export const saveKeyProperties = async (keyPropertiesPath: string, keystore: Keystore): Promise<void> => {
   try {
-    const keyPropertiesPath = path.join(projectPath, 'key.properties')
-
     console.log('Saving key properties', keyPropertiesPath)
 
     const keyPropertiesContent = `storeFile=${keystore.storeFile}\nstorePassword=${keystore.storePassword}\nkeyAlias=${keystore.keyAlias}\nkeyPassword=${keystore.keyPassword}`
@@ -60,10 +79,10 @@ export const saveKeyProperties = async (projectPath: string, keystore: Keystore)
   }
 }
 
-export const dnameToString = (dname: Dname): string | null => {
+export const dnameToString = (dname: Dname): string | undefined => {
   const dnameParts: string[] = []
 
-  if (dname.firstAndLastName?.length === 0) return null
+  if (dname.firstAndLastName?.length === 0) return
 
   if (dname.firstAndLastName && dname.firstAndLastName.length > 0) {
     dnameParts.push(`CN=${dname.firstAndLastName}`)
@@ -90,26 +109,26 @@ export const createKeystore = async (
   keytoolPath: string,
   keystore: Keystore,
   overWrite: boolean = false
-): Promise<Keystore | null> => {
+): Promise<Keystore | undefined> => {
   const hasKeystore = await fs
     .access(keystore.storeFile)
     .then(() => true)
     .catch(() => false)
 
   if (hasKeystore) {
-    if (!overWrite) return null
+    if (!overWrite) return
     await fs.rm(keystore.storeFile, { force: true })
   }
 
-  if (!keystore.validity) return null
+  if (!keystore.validity) return
 
   const validity = (keystore.validity * 365).toString()
 
-  if (!keystore.dname) return null
+  if (!keystore.dname) return
 
   const dname = dnameToString(keystore.dname)
 
-  if (!dname) return null
+  if (!dname) return
 
   try {
     await executeCommand(
@@ -139,10 +158,47 @@ export const createKeystore = async (
     console.log('Keystore created successfully at:', keystore.storeFile)
   } catch (error) {
     console.error('Keystore creation failed', error)
-    return null
+    return
   }
 
   return keystore
+}
+
+export const verifyKeystore = async (
+  keytoolPath: string | undefined,
+  keyPropertiesPath: string,
+  keystore: Keystore
+): Promise<KeystoreVerificationResult> => {
+  const result: KeystoreVerificationResult = { valid: true, errors: [] }
+  const kt = keytoolPath ?? 'keytool'
+
+  const storeFile = path.isAbsolute(keystore.storeFile)
+    ? keystore.storeFile
+    : path.resolve(path.dirname(keyPropertiesPath), keystore.storeFile)
+
+  try {
+    await fs.access(storeFile)
+  } catch {
+    result.errors.push(`Keystore file not found: ${storeFile}`)
+    return { valid: false, errors: result.errors }
+  }
+
+  const langArg = '-J-Duser.language=en'
+  let p = spawnSync(kt, ['-list', langArg, '-keystore', storeFile, '-storepass', keystore.storePassword], { encoding: 'utf8' })
+  if (p.status !== 0) {
+    const msg = (p.stderr || p.stdout || '').trim()
+    result.errors.push(msg || `Failed to open keystore with given store password`)
+    return { valid: false, errors: result.errors }
+  }
+
+  p = spawnSync(kt, ['-list', langArg, '-keystore', storeFile, '-storepass', keystore.storePassword, '-alias', keystore.keyAlias, '-keypass', keystore.keyPassword], { encoding: 'utf8' })
+  if (p.status !== 0) {
+    const msg = (p.stderr || p.stdout || '').trim()
+    result.errors.push(msg || `Failed to access key alias "${keystore.keyAlias}" with given key password`)
+    return { valid: false, errors: result.errors }
+  }
+
+  return result
 }
 
 export const signApk = async (
@@ -174,8 +230,8 @@ export const signApk = async (
   )
 }
 
-export const createDebugKeystore = async (libPath: string): Promise<Keystore | null> => {
-  const keystorePath = path.join(libPath, 'debug.keystore')
+export const createDebugKeystore = async (dataDir: string): Promise<Keystore | undefined> => {
+  const keystorePath = path.join(dataDir, 'debug.keystore')
   const keystore: Keystore = {
     storeFile: keystorePath,
     storePassword: 'android',
@@ -183,10 +239,10 @@ export const createDebugKeystore = async (libPath: string): Promise<Keystore | n
     keyPassword: 'android'
   }
 
-  const { keytoolPath } = await getJavaPaths(libPath)
+  const { keytoolPath } = await getJavaPaths(dataDir)
 
   if (!keytoolPath) {
-    return null
+    return
   }
 
   return await createKeystore(keytoolPath, keystore)
